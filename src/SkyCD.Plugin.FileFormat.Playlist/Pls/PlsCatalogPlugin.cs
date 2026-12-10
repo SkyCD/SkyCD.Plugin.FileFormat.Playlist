@@ -1,18 +1,21 @@
-using System;
+using SkyCD.Plugin.FileFormat.Playlist.Export;
+using SkyCD.Plugin.FileFormat.Playlist.Parsing;
+using SkyCD.SDK.Capabilities.Catalog;
+using SkyCD.SDK.Capabilities.FileFormats;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
-using SkyCD.SDK.Capabilities.FileFormats;
-using SkyCD.Plugin.FileFormat.Playlist.Export;
-using SkyCD.Plugin.FileFormat.Playlist.Pls.Models;
+using System.Threading;
+using System;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Pls;
 
-public sealed class PlsCatalogPlugin : IFileFormatPluginCapability, IDataLossAwareFileFormatCapability
+public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
 {
     public FileFormatDescriptor SupportedFormat =>
         new(
@@ -23,113 +26,94 @@ public sealed class PlsCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
             CanRead: true,
             CanWrite: true);
 
-    public bool PreservesCatalogScope => false;
-
-    public FileFormatDataLossAssessment AssessDataLoss(FileFormatDataLossRequest request) =>
-        new(FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.Size));
-
-    public async Task<FileFormatReadResult> ReadAsync(FileFormatReadRequest request,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
+        IAsyncEnumerable<CatalogRecord> records, CancellationToken cancellationToken = default)
     {
-        try
-        {
-            using var reader = new StreamReader(request.Source, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,
-                leaveOpen: true);
-            var lines = new List<string>();
-            while (await reader.ReadLineAsync(cancellationToken) is { } line)
-            {
-                lines.Add(line);
-            }
-
-            if (lines.Count == 0 || !string.Equals(lines[0].Trim(), "[playlist]", StringComparison.OrdinalIgnoreCase))
-            {
-                return new FileFormatReadResult
-                {
-                    Success = false,
-                    Error = "PLS file must start with [playlist] header."
-                };
-            }
-
-            var values = ParseKeyValue(lines.Skip(1));
-            var entries = new List<PlsPlaylistEntry>();
-
-            foreach (var (key, value) in values)
-            {
-                if (!key.StartsWith("File", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var suffix = key["File".Length..];
-                if (!int.TryParse(suffix, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index) ||
-                    string.IsNullOrWhiteSpace(value))
-                {
-                    continue;
-                }
-
-                var title = values.TryGetValue($"Title{index}", out var titleValue) ? titleValue : null;
-                var size = 0L;
-                if (values.TryGetValue($"Length{index}", out var lengthValue) &&
-                    long.TryParse(lengthValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-                {
-                    size = Math.Max(0L, parsed);
-                }
-
-                entries.Add(new PlsPlaylistEntry(value.Trim(), title, size));
-            }
-
-            return new FileFormatReadResult
-            {
-                Success = true,
-                Payload = new PlsPlaylistDocument(entries.OrderBy(static entry => entry.Path, StringComparer.Ordinal).ToList())
-            };
-        }
-        catch (Exception exception)
-        {
-            return new FileFormatReadResult
-            {
-                Success = false,
-                Error = exception.Message
-            };
-        }
+        var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
+                record.Name, record.Kind.ToString(), record.Size, record.Status,
+                record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
+            .ToArrayAsync(cancellationToken);
+        var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
+        return FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.Size);
     }
 
-    public async Task<FileFormatWriteResult> WriteAsync(FileFormatWriteRequest request,
-        CancellationToken cancellationToken = default)
+    public FileReadResult ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        => new(ReadRecordsAsync(sourcePath, cancellationToken), ReadOnlyDictionary<string, object?>.Empty);
+
+    private async IAsyncEnumerable<CatalogRecord> ReadRecordsAsync(string sourcePath,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        using var reader = new StreamReader(sourcePath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var header = await reader.ReadLineAsync(cancellationToken);
+        if (!string.Equals(header?.Trim(), "[playlist]", StringComparison.OrdinalIgnoreCase))
         {
-            var entries = ResolveEntries(request.Payload);
-            await using var writer = PlaylistTextWriter.Create(request.Target);
-            await writer.WriteLineAsync("[playlist]");
+            throw new InvalidDataException("PLS file must start with [playlist] header.");
+        }
 
-            var index = 1;
-            foreach (var entry in entries)
+        var lines = new List<string>();
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            lines.Add(line);
+        }
+
+        var values = ParseKeyValue(lines);
+        var recordIndex = 0;
+        foreach (var (key, value) in values.OrderBy(pair => pair.Value, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!key.StartsWith("File", StringComparison.OrdinalIgnoreCase)
+                || !int.TryParse(key.AsSpan("File".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index)
+                || string.IsNullOrWhiteSpace(value))
             {
-                await writer.WriteLineAsync(FormattableString.Invariant($"File{index}={entry.Path}"));
-                if (!string.IsNullOrWhiteSpace(entry.Title))
-                {
-                    await writer.WriteLineAsync(FormattableString.Invariant($"Title{index}={entry.Title}"));
-                }
-
-                await writer.WriteLineAsync(FormattableString.Invariant($"Length{index}={entry.SizeBytes}"));
-                index++;
+                continue;
             }
 
-            await writer.WriteLineAsync(FormattableString.Invariant($"NumberOfEntries={entries.Count}"));
-            await writer.WriteLineAsync("Version=2");
-            await writer.FlushAsync(cancellationToken);
+            values.TryGetValue(FormattableString.Invariant($"Title{index}"), out var title);
+            var size = values.TryGetValue(FormattableString.Invariant($"Length{index}"), out var length)
+                && long.TryParse(length, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                ? Math.Max(0, parsed) : 0;
+            yield return PlaylistRecord.Create(++recordIndex, value.Trim(), title, size);
+        }
 
-            return new FileFormatWriteResult { Success = true };
-        }
-        catch (Exception exception)
+    }
+
+    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var target = PlaylistTextWriter.Open(destinationPath);
+        await using var writer = PlaylistTextWriter.Create(target);
+        await writer.WriteLineAsync("[playlist]".AsMemory(), cancellationToken);
+
+        var count = 0;
+        await foreach (var record in records.WithCancellation(cancellationToken))
         {
-            return new FileFormatWriteResult
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = PlaylistRecord.PathOf(record);
+            if (string.IsNullOrWhiteSpace(path))
             {
-                Success = false,
-                Error = exception.Message
-            };
+                continue;
+            }
+
+            count++;
+            var fileLine = FormattableString.Invariant($"File{count}={path}");
+            await writer.WriteLineAsync(fileLine.AsMemory(), cancellationToken);
+            if (PlaylistRecord.TitleOf(record) is { } title && !string.IsNullOrWhiteSpace(title))
+            {
+                var titleLine = FormattableString.Invariant($"Title{count}={title}");
+                await writer.WriteLineAsync(titleLine.AsMemory(), cancellationToken);
+            }
+
+            var sizeLine = FormattableString.Invariant($"Length{count}={record.Size}");
+            await writer.WriteLineAsync(sizeLine.AsMemory(), cancellationToken);
         }
+
+        var countLine = FormattableString.Invariant($"NumberOfEntries={count}");
+        await writer.WriteLineAsync(countLine.AsMemory(), cancellationToken);
+        await writer.WriteLineAsync("Version=2".AsMemory(), cancellationToken);
+        await writer.FlushAsync(cancellationToken);
+        return target.Length;
     }
 
     private static Dictionary<string, string> ParseKeyValue(IEnumerable<string> lines)
@@ -153,70 +137,5 @@ public sealed class PlsCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
         }
 
         return values;
-    }
-
-    private static IReadOnlyList<PlsPlaylistEntry> ResolveEntries(object? payload)
-    {
-        if (payload is PlsPlaylistDocument document)
-        {
-            return document.Entries;
-        }
-
-        if (payload is IEnumerable<Dictionary<string, object?>> rows)
-        {
-            var entries = new List<PlsPlaylistEntry>();
-            foreach (var row in rows)
-            {
-                var name = Read(row, "name");
-                var path = Read(row, "path");
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    path = name;
-                }
-
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    continue;
-                }
-
-                entries.Add(new PlsPlaylistEntry(path, string.IsNullOrWhiteSpace(name) ? null : name, ReadSize(row)));
-            }
-
-            return entries;
-        }
-
-        throw new InvalidOperationException("PLS payload must be a PLS playlist document or catalog rows.");
-    }
-
-    private static long ReadSize(Dictionary<string, object?> row)
-    {
-        foreach (var key in new[] { "size", "sizeBytes" })
-        {
-            var text = Read(row, key);
-            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-            {
-                return parsed;
-            }
-        }
-
-        return 0L;
-    }
-
-    private static string Read(Dictionary<string, object?> row, string key)
-    {
-        if (row.TryGetValue(key, out var value))
-        {
-            return value?.ToString() ?? string.Empty;
-        }
-
-        foreach (var (candidate, candidateValue) in row)
-        {
-            if (candidate.Equals(key, StringComparison.OrdinalIgnoreCase))
-            {
-                return candidateValue?.ToString() ?? string.Empty;
-            }
-        }
-
-        return string.Empty;
     }
 }

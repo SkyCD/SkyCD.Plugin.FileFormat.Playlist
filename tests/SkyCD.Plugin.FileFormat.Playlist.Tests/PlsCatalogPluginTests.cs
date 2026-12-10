@@ -1,11 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using SkyCD.SDK.Capabilities.FileFormats;
 using SkyCD.Plugin.FileFormat.Playlist.Pls;
-using SkyCD.Plugin.FileFormat.Playlist.Pls.Models;
 using Xunit;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Tests;
@@ -17,56 +15,74 @@ public sealed class PlsCatalogPluginTests
     {
         var fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Pls", "catalog-playlist.pls");
 
-        await using var source = File.OpenRead(fixturePath);
-        var readResult = await new PlsCatalogPlugin().ReadAsync(new FileFormatReadRequest
+        var plugin = new PlsCatalogPlugin();
+        var records = await plugin.ReadAsync(fixturePath).Records.ToArrayAsync();
+        Assert.Equal(3, records.Length);
+        var first = Assert.Single(records, entry => entry.Path == @"Music\Archive\Track A.mp3");
+        Assert.Equal("Track A", first.Properties["Title"]);
+        Assert.Equal(12345L, first.Size);
+
+        var workspace = Directory.CreateTempSubdirectory("skycd-playlist-tests-");
+        try
         {
-            FormatId = "skycd-pls",
-            Source = source
-        });
+            var target = Path.Combine(workspace.FullName, "output.pls");
+            var bytes = await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+            Assert.Equal(new FileInfo(target).Length, bytes);
+            var written = await File.ReadAllTextAsync(target);
+            var expected = string.Join(Environment.NewLine,
+            [
+                "[playlist]",
+                @"File1=Music\Archive\Track A.mp3",
+                "Title1=Track A",
+                "Length1=12345",
+                @"File2=Music\Archive\Track B.mp3",
+                "Title2=Track B",
+                "Length2=0",
+                @"File3=Podcasts\Episode-01.mp3",
+                "Title3=Episode 01",
+                "Length3=777",
+                "NumberOfEntries=3",
+                "Version=2",
+                ""
+            ]);
+            Assert.Equal(expected, written);
 
-        Assert.True(readResult.Success);
-        var document = Assert.IsType<PlsPlaylistDocument>(readResult.Payload);
-        Assert.Equal(3, document.Entries.Count);
-        Assert.Contains(document.Entries, entry => entry.Path == @"Music\Archive\Track A.mp3");
-
-        await using var target = new MemoryStream();
-        var writeResult = await new PlsCatalogPlugin().WriteAsync(new FileFormatWriteRequest
+            var roundTrip = await plugin.ReadAsync(target).Records.ToArrayAsync();
+            Assert.Equal(records.Select(entry => (entry.Id, entry.Path, entry.Size)),
+                roundTrip.Select(entry => (entry.Id, entry.Path, entry.Size)));
+        }
+        finally
         {
-            FormatId = "skycd-pls",
-            Target = target,
-            Payload = document
-        });
+            workspace.Delete(recursive: true);
+        }
+    }
 
-        Assert.True(writeResult.Success);
-        var written = Encoding.UTF8.GetString(target.ToArray());
-        var expected = string.Join(Environment.NewLine,
-        [
-            "[playlist]",
-            @"File1=Music\Archive\Track A.mp3",
-            "Title1=Track A",
-            "Length1=12345",
-            @"File2=Music\Archive\Track B.mp3",
-            "Title2=Track B",
-            "Length2=0",
-            @"File3=Podcasts\Episode-01.mp3",
-            "Title3=Episode 01",
-            "Length3=777",
-            "NumberOfEntries=3",
-            "Version=2",
-            ""
-        ]);
-        Assert.Equal(expected, written);
-
-        target.Position = 0;
-        var roundTrip = await new PlsCatalogPlugin().ReadAsync(new FileFormatReadRequest
+    [Fact]
+    public async Task ReadAsync_SortsByPathAndKeepsMetadataWhenKeysAreOutOfOrder()
+    {
+        var workspace = Directory.CreateTempSubdirectory("skycd-playlist-tests-");
+        try
         {
-            FormatId = "skycd-pls",
-            Source = target
-        });
+            var source = Path.Combine(workspace.FullName, "unsorted.pls");
+            await File.WriteAllTextAsync(source, """
+                [playlist]
+                Title2=Zeta
+                File2=zeta.mp3
+                Length2=-1
+                File1=alpha.mp3
+                Length1=24
+                """);
 
-        Assert.True(roundTrip.Success);
-        var roundTripDocument = Assert.IsType<PlsPlaylistDocument>(roundTrip.Payload);
-        Assert.Equal(3, roundTripDocument.Entries.Count);
-        Assert.Equal(document.Entries, roundTripDocument.Entries);
+            var records = await new PlsCatalogPlugin().ReadAsync(source).Records.ToArrayAsync();
+
+            Assert.Equal(["alpha.mp3", "zeta.mp3"], records.Select(record => record.Path));
+            Assert.Equal([24L, 0L], records.Select(record => record.Size));
+            Assert.Null(records[0].Properties["Title"]);
+            Assert.Equal("Zeta", records[1].Properties["Title"]);
+        }
+        finally
+        {
+            workspace.Delete(recursive: true);
+        }
     }
 }

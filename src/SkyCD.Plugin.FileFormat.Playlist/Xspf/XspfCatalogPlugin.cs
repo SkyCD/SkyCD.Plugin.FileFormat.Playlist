@@ -1,18 +1,22 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Xml.Linq;
-using SkyCD.SDK.Capabilities.FileFormats;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Parsing;
 using SkyCD.Plugin.FileFormat.Playlist.Xspf.Models;
+using SkyCD.SDK.Capabilities.Catalog;
+using SkyCD.SDK.Capabilities.FileFormats;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using System.Threading;
+using System.Xml.Linq;
+using System;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Xspf;
 
-public sealed class XspfCatalogPlugin : IFileFormatPluginCapability, IDataLossAwareFileFormatCapability
+public sealed class XspfCatalogPlugin : IFileReader, IFileWriter
 {
     private static readonly XNamespace XspfNamespace = "http://xspf.org/ns/0/";
 
@@ -25,83 +29,68 @@ public sealed class XspfCatalogPlugin : IFileFormatPluginCapability, IDataLossAw
             CanRead: true,
             CanWrite: true);
 
-    public bool PreservesCatalogScope => false;
-
-    public FileFormatDataLossAssessment AssessDataLoss(FileFormatDataLossRequest request) =>
-        new(FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.None));
-
-    public Task<FileFormatReadResult> ReadAsync(
-        FileFormatReadRequest request,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
+        IAsyncEnumerable<CatalogRecord> records, CancellationToken cancellationToken = default)
     {
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var document = XDocument.Load(request.Source, LoadOptions.None);
-            var root = document.Root;
-            if (root is null || root.Name != XspfNamespace + "playlist")
-            {
-                return Task.FromResult(new FileFormatReadResult
-                {
-                    Success = false,
-                    Error = "XSPF root element must be <playlist xmlns='http://xspf.org/ns/0/'>."
-                });
-            }
-
-            var entries = root
-                .Element(XspfNamespace + "trackList")?
-                .Elements(XspfNamespace + "track")
-                .Select(ParseTrack)
-                .Where(static entry => entry is not null)
-                .Select(static entry => entry!)
-                .ToList() ?? [];
-
-            return Task.FromResult(new FileFormatReadResult
-            {
-                Success = true,
-                Payload = new XspfPlaylistDocument(entries)
-            });
-        }
-        catch (Exception exception)
-        {
-            return Task.FromResult(new FileFormatReadResult
-            {
-                Success = false,
-                Error = exception.Message
-            });
-        }
+        var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
+                record.Name, record.Kind.ToString(), record.Size, record.Status,
+                record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
+            .ToArrayAsync(cancellationToken);
+        var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
+        return FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.None);
     }
 
-    public async Task<FileFormatWriteResult> WriteAsync(
-        FileFormatWriteRequest request,
-        CancellationToken cancellationToken = default)
+    public FileReadResult ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        => new(ReadRecordsAsync(sourcePath, cancellationToken), ReadOnlyDictionary<string, object?>.Empty);
+
+    private async IAsyncEnumerable<CatalogRecord> ReadRecordsAsync(string sourcePath,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var source = File.OpenRead(sourcePath);
+        var document = await XDocument.LoadAsync(source, LoadOptions.None, cancellationToken);
+        var root = document.Root;
+        if (root is null || root.Name != XspfNamespace + "playlist")
         {
-            var entries = ResolveEntries(request.Payload);
-            var xml = new XDocument(
-                new XDeclaration("1.0", "UTF-8", null),
-                new XElement(
-                    XspfNamespace + "playlist",
-                    new XAttribute("version", "1"),
-                    new XElement(
-                        XspfNamespace + "trackList",
-                        entries.Select(BuildTrackElement))));
-
-            await using var writer = PlaylistTextWriter.Create(request.Target);
-            await writer.WriteAsync(xml.ToString(SaveOptions.None).AsMemory(), cancellationToken);
-            await writer.FlushAsync(cancellationToken);
-
-            return new FileFormatWriteResult { Success = true };
+            throw new InvalidDataException("XSPF root element must be <playlist xmlns='http://xspf.org/ns/0/'>.");
         }
-        catch (Exception exception)
+
+        var index = 0;
+        foreach (var track in root.Element(XspfNamespace + "trackList")?.Elements(XspfNamespace + "track") ?? [])
         {
-            return new FileFormatWriteResult
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ParseTrack(track) is { } entry)
             {
-                Success = false,
-                Error = exception.Message
-            };
+                yield return PlaylistRecord.Create(++index, entry.Path, entry.Title, artist: entry.Creator,
+                    duration: entry.DurationMilliseconds, durationKey: PlaylistRecord.DurationMilliseconds);
+            }
         }
+
+    }
+
+    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var tracks = new XElement(XspfNamespace + "trackList");
+        await foreach (var record in records.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = PlaylistRecord.PathOf(record);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                tracks.Add(BuildTrackElement(new XspfPlaylistEntry(path, PlaylistRecord.TitleOf(record),
+                    PlaylistRecord.ArtistOf(record), PlaylistRecord.ReadInt(record, PlaylistRecord.DurationMilliseconds))));
+            }
+        }
+
+        var xml = new XDocument(new XDeclaration("1.0", "UTF-8", null),
+            new XElement(XspfNamespace + "playlist", new XAttribute("version", "1"), tracks));
+        await using var target = PlaylistTextWriter.Open(destinationPath);
+        await using var writer = PlaylistTextWriter.Create(target);
+        await writer.WriteAsync(xml.ToString(SaveOptions.None).AsMemory(), cancellationToken);
+        await writer.FlushAsync(cancellationToken);
+        return target.Length;
     }
 
     private static XElement BuildTrackElement(XspfPlaylistEntry entry)
@@ -142,7 +131,7 @@ public sealed class XspfCatalogPlugin : IFileFormatPluginCapability, IDataLossAw
         var title = track.Element(XspfNamespace + "title")?.Value?.Trim();
         var creator = track.Element(XspfNamespace + "creator")?.Value?.Trim();
         var durationValue = track.Element(XspfNamespace + "duration")?.Value?.Trim();
-        var duration = int.TryParse(durationValue, out var parsedDuration) ? Math.Max(0, parsedDuration) : (int?)null;
+        var duration = int.TryParse(durationValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedDuration) ? Math.Max(0, parsedDuration) : (int?)null;
 
         return new XspfPlaylistEntry(location, EmptyAsNull(title), EmptyAsNull(creator), duration);
     }
@@ -150,56 +139,5 @@ public sealed class XspfCatalogPlugin : IFileFormatPluginCapability, IDataLossAw
     private static string? EmptyAsNull(string? value)
     {
         return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
-    private static IReadOnlyList<XspfPlaylistEntry> ResolveEntries(object? payload)
-    {
-        if (payload is XspfPlaylistDocument document)
-        {
-            return document.Entries;
-        }
-
-        if (payload is IEnumerable<Dictionary<string, object?>> rows)
-        {
-            var entries = new List<XspfPlaylistEntry>();
-            foreach (var row in rows)
-            {
-                var name = Read(row, "name");
-                var path = Read(row, "path");
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    path = name;
-                }
-
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    continue;
-                }
-
-                entries.Add(new XspfPlaylistEntry(path, string.IsNullOrWhiteSpace(name) ? null : name, null, null));
-            }
-
-            return entries;
-        }
-
-        throw new InvalidOperationException("XSPF payload must be an XSPF playlist document or catalog rows.");
-    }
-
-    private static string Read(Dictionary<string, object?> row, string key)
-    {
-        if (row.TryGetValue(key, out var value))
-        {
-            return value?.ToString() ?? string.Empty;
-        }
-
-        foreach (var (candidate, candidateValue) in row)
-        {
-            if (candidate.Equals(key, StringComparison.OrdinalIgnoreCase))
-            {
-                return candidateValue?.ToString() ?? string.Empty;
-            }
-        }
-
-        return string.Empty;
     }
 }
