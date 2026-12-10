@@ -1,17 +1,21 @@
-using System;
+using SkyCD.Plugin.FileFormat.Playlist.Export;
+using SkyCD.Plugin.FileFormat.Playlist.Parsing;
+using SkyCD.SDK.Capabilities.Catalog;
+using SkyCD.SDK.Capabilities.FileFormats;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
-using SkyCD.SDK.Capabilities.FileFormats;
-using SkyCD.Plugin.FileFormat.Playlist.Export;
-using SkyCD.Plugin.FileFormat.Playlist.M3u.Models;
+using System.Threading;
+using System;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.M3u;
 
-public sealed class M3uCatalogPlugin : IFileFormatPluginCapability, IDataLossAwareFileFormatCapability
+public sealed class M3uCatalogPlugin : IFileReader, IFileWriter
 {
     public FileFormatDescriptor SupportedFormat =>
         new(
@@ -22,97 +26,87 @@ public sealed class M3uCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
             CanRead: true,
             CanWrite: true);
 
-    public bool PreservesCatalogScope => false;
-
-    public FileFormatDataLossAssessment AssessDataLoss(FileFormatDataLossRequest request) =>
-        new(FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.None));
-
-    public async Task<FileFormatReadResult> ReadAsync(FileFormatReadRequest request,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
+        IAsyncEnumerable<CatalogRecord> records, CancellationToken cancellationToken = default)
     {
-        try
-        {
-            using var reader = new StreamReader(request.Source, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,
-                leaveOpen: true);
-            var entries = new List<M3uPlaylistEntry>();
-            var pendingTitle = default(string);
-            var pendingDurationSeconds = default(int?);
-
-            while (await reader.ReadLineAsync(cancellationToken) is { } line)
-            {
-                var trimmed = line.Trim();
-                if (string.IsNullOrWhiteSpace(trimmed))
-                {
-                    continue;
-                }
-
-                if (trimmed.StartsWith("#", StringComparison.Ordinal))
-                {
-                    if (!TryParseExtInf(trimmed, out var title, out var durationSeconds))
-                    {
-                        continue;
-                    }
-
-                    pendingTitle = title;
-                    pendingDurationSeconds = durationSeconds;
-                    continue;
-                }
-
-                entries.Add(new M3uPlaylistEntry(trimmed, pendingTitle, pendingDurationSeconds));
-                pendingTitle = null;
-                pendingDurationSeconds = null;
-            }
-
-            return new FileFormatReadResult
-            {
-                Success = true,
-                Payload = new M3uPlaylistDocument(entries)
-            };
-        }
-        catch (Exception exception)
-        {
-            return new FileFormatReadResult
-            {
-                Success = false,
-                Error = exception.Message
-            };
-        }
+        var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
+                record.Name, record.Kind.ToString(), record.Size, record.Status,
+                record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
+            .ToArrayAsync(cancellationToken);
+        var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
+        return FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.None);
     }
 
-    public async Task<FileFormatWriteResult> WriteAsync(FileFormatWriteRequest request,
-        CancellationToken cancellationToken = default)
+    public FileReadResult ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        => new(ReadRecordsAsync(sourcePath, cancellationToken), ReadOnlyDictionary<string, object?>.Empty);
+
+    private async IAsyncEnumerable<CatalogRecord> ReadRecordsAsync(string sourcePath,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        using var reader = new StreamReader(sourcePath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        string? pendingTitle = null;
+        int? pendingDuration = null;
+        var index = 0;
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
-            var entries = ResolveEntries(request.Payload);
-            await using var writer = PlaylistTextWriter.Create(request.Target);
-            await writer.WriteLineAsync("#EXTM3U");
-            await writer.WriteLineAsync();
-
-            foreach (var entry in entries)
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0)
             {
-                if (!string.IsNullOrWhiteSpace(entry.Title) || entry.DurationSeconds.HasValue)
-                {
-                    var duration = entry.DurationSeconds.GetValueOrDefault(-1);
-                    var title = entry.Title ?? string.Empty;
-                    await writer.WriteLineAsync(FormattableString.Invariant($"#EXTINF:{duration},{title}"));
-                }
-
-                await writer.WriteLineAsync(entry.Path);
-                await writer.WriteLineAsync();
+                continue;
             }
 
-            await writer.FlushAsync(cancellationToken);
-            return new FileFormatWriteResult { Success = true };
-        }
-        catch (Exception exception)
-        {
-            return new FileFormatWriteResult
+            if (trimmed.StartsWith('#'))
             {
-                Success = false,
-                Error = exception.Message
-            };
+                if (TryParseExtInf(trimmed, out var title, out var duration))
+                {
+                    pendingTitle = title;
+                    pendingDuration = duration;
+                }
+
+                continue;
+            }
+
+            yield return PlaylistRecord.Create(++index, trimmed, pendingTitle,
+                duration: pendingDuration, durationKey: PlaylistRecord.DurationSeconds);
+            pendingTitle = null;
+            pendingDuration = null;
         }
+
+    }
+
+    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var target = PlaylistTextWriter.Open(destinationPath);
+        await using var writer = PlaylistTextWriter.Create(target);
+        await writer.WriteLineAsync("#EXTM3U".AsMemory(), cancellationToken);
+        await writer.WriteLineAsync(ReadOnlyMemory<char>.Empty, cancellationToken);
+
+        await foreach (var record in records.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = PlaylistRecord.PathOf(record);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            var title = PlaylistRecord.TitleOf(record);
+            var duration = PlaylistRecord.ReadInt(record, PlaylistRecord.DurationSeconds);
+            if (!string.IsNullOrWhiteSpace(title) || duration.HasValue)
+            {
+                var info = FormattableString.Invariant($"#EXTINF:{duration.GetValueOrDefault(-1)},{title}");
+                await writer.WriteLineAsync(info.AsMemory(), cancellationToken);
+            }
+
+            await writer.WriteLineAsync(path.AsMemory(), cancellationToken);
+            await writer.WriteLineAsync(ReadOnlyMemory<char>.Empty, cancellationToken);
+        }
+
+        await writer.FlushAsync(cancellationToken);
+        return target.Length;
     }
 
     private static bool TryParseExtInf(string value, out string? title, out int? durationSeconds)
@@ -144,56 +138,5 @@ public sealed class M3uCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
         }
 
         return true;
-    }
-
-    private static IReadOnlyList<M3uPlaylistEntry> ResolveEntries(object? payload)
-    {
-        if (payload is M3uPlaylistDocument document)
-        {
-            return document.Entries;
-        }
-
-        if (payload is IEnumerable<Dictionary<string, object?>> rows)
-        {
-            var entries = new List<M3uPlaylistEntry>();
-            foreach (var row in rows)
-            {
-                var name = Read(row, "name");
-                var path = Read(row, "path");
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    path = name;
-                }
-
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    continue;
-                }
-
-                entries.Add(new M3uPlaylistEntry(path, string.IsNullOrWhiteSpace(name) ? null : name, null));
-            }
-
-            return entries;
-        }
-
-        throw new InvalidOperationException("M3U payload must be an M3U playlist document or catalog rows.");
-    }
-
-    private static string Read(Dictionary<string, object?> row, string key)
-    {
-        if (row.TryGetValue(key, out var value))
-        {
-            return value?.ToString() ?? string.Empty;
-        }
-
-        foreach (var (candidate, candidateValue) in row)
-        {
-            if (candidate.Equals(key, StringComparison.OrdinalIgnoreCase))
-            {
-                return candidateValue?.ToString() ?? string.Empty;
-            }
-        }
-
-        return string.Empty;
     }
 }
