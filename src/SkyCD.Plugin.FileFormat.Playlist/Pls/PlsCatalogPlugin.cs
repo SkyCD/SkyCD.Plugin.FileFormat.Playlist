@@ -1,3 +1,4 @@
+using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Parsing;
 using SkyCD.SDK.Capabilities.Catalog;
@@ -48,7 +49,7 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
         var header = await reader.ReadLineAsync(cancellationToken);
         if (!string.Equals(header?.Trim(), "[playlist]", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("PLS file must start with [playlist] header.");
+            throw new PlsHeaderException();
         }
 
         var lines = new List<string>();

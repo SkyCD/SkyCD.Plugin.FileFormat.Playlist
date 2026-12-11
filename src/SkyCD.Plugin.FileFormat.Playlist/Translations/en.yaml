@@ -1,0 +1,8 @@
+exceptions:
+  sky_cd:
+    plugin:
+      file_format:
+        playlist:
+          exceptions:
+            pls_header_exception: "A PLS file must start with the [playlist] header."
+            xspf_root_exception: "The XSPF file must have a playlist root in the http://xspf.org/ns/0/ namespace."

@@ -1,3 +1,4 @@
+using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Parsing;
 using SkyCD.Plugin.FileFormat.Playlist.Xspf.Models;
@@ -52,7 +53,7 @@ public sealed class XspfCatalogPlugin : IFileReader, IFileWriter
         var root = document.Root;
         if (root is null || root.Name != XspfNamespace + "playlist")
         {
-            throw new InvalidDataException("XSPF root element must be <playlist xmlns='http://xspf.org/ns/0/'>.");
+            throw new XspfRootException();
         }
 
         var index = 0;
