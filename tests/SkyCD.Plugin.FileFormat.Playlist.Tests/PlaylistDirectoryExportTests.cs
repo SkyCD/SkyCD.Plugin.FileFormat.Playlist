@@ -38,6 +38,9 @@ public sealed class PlaylistDirectoryExportTests
         try
         {
             var target = Path.Combine(workspace.FullName, "output." + format);
+            var losses = await plugin.AssessDataLossAsync(target, records.ToAsyncEnumerable());
+            var omitted = Assert.Single(losses, loss => loss.Name == "omittedNonFileEntries");
+            Assert.Equal(3, omitted.AffectedCount);
             await plugin.WriteAsync(target, records.ToAsyncEnumerable());
             var written = await reader.ReadAsync(target).Records.ToArrayAsync();
             Assert.Equal(new[] { "Music/song.mp3", "https://example.com/live" }, written.Select(record => record.Path));
