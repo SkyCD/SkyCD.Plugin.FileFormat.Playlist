@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using SkyCD.SDK.Capabilities.FileFormats;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Pls.Models;
+using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Pls;
 
@@ -185,7 +186,7 @@ public sealed class PlsCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
             return entries;
         }
 
-        throw new InvalidOperationException("PLS payload must be a PLS playlist document or catalog rows.");
+        throw new InvalidPlsExportPayloadException();
     }
 
     private static long ReadSize(Dictionary<string, object?> row)

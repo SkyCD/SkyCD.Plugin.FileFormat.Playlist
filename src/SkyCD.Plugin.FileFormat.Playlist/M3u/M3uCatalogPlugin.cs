@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using SkyCD.SDK.Capabilities.FileFormats;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.M3u.Models;
+using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.M3u;
 
@@ -176,7 +177,7 @@ public sealed class M3uCatalogPlugin : IFileFormatPluginCapability, IDataLossAwa
             return entries;
         }
 
-        throw new InvalidOperationException("M3U payload must be an M3U playlist document or catalog rows.");
+        throw new InvalidM3uExportPayloadException();
     }
 
     private static string Read(Dictionary<string, object?> row, string key)
