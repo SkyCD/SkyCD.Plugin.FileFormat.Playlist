@@ -76,6 +76,11 @@ public sealed class XspfCatalogPlugin : IFileReader, IFileWriter
         await foreach (var record in records.WithCancellation(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (record.Kind != CatalogRecordKind.File)
+            {
+                continue;
+            }
+
             var path = PlaylistRecord.PathOf(record);
             if (!string.IsNullOrWhiteSpace(path))
             {
