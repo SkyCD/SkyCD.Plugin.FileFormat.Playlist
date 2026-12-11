@@ -35,7 +35,14 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
                 record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
             .ToArrayAsync(cancellationToken);
         var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
-        return FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.Size);
+        var loss = FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.Size).ToList();
+        var omitted = entries.Where(entry => !string.Equals(entry.Kind, nameof(CatalogRecordKind.File), StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (omitted.Length > 0)
+        {
+            loss.Add(new FileFormatDataLossItem(FileFormatDataLossCategories.Entries, "omittedNonFileEntries", omitted.Length, omitted[0].Name));
+        }
+
+        return loss;
     }
 
     public FileReadResult ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
@@ -91,6 +98,11 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
         await foreach (var record in records.WithCancellation(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (record.Kind != CatalogRecordKind.File)
+            {
+                continue;
+            }
+
             var path = PlaylistRecord.PathOf(record);
             if (string.IsNullOrWhiteSpace(path))
             {
