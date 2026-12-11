@@ -1,0 +1,8 @@
+exceptions:
+  sky_cd:
+    plugin:
+      file_format:
+        playlist:
+          exceptions:
+            pls_header_exception: "PLS failas turi prasidėti antrašte [playlist]."
+            xspf_root_exception: "XSPF failo šakninis elementas turi būti „playlist“ vardų srityje http://xspf.org/ns/0/."
