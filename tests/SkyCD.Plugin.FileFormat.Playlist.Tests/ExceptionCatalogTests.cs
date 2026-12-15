@@ -1,3 +1,4 @@
+using SkyCD.SDK.Services;
 using System;
 using System.Linq;
 using System.IO;
@@ -21,7 +22,7 @@ public sealed class ExceptionCatalogTests
     {
         var capability = typeof(PlaylistTranslations);
         var constructor = Assert.Single(capability.GetConstructors());
-        Assert.Equal(typeof(ITranslationRegistry), Assert.Single(constructor.GetParameters()).ParameterType);
+        Assert.Equal(typeof(ITranslationService), Assert.Single(constructor.GetParameters()).ParameterType);
         var registry = new RecordingRegistry();
         _ = new PlaylistTranslations(registry);
 
@@ -56,10 +57,17 @@ public sealed class ExceptionCatalogTests
         }
     }
 
-    private sealed class RecordingRegistry : ITranslationRegistry
+    private sealed class RecordingRegistry : ITranslationService
     {
         public EmbeddedTranslationCatalog? Catalog { get; private set; }
 
         public void RegisterCatalog(EmbeddedTranslationCatalog catalog) => Catalog = catalog;
+
+        public System.Collections.Generic.IReadOnlyList<SkyCD.SDK.Capabilities.AutoTranslation.ConfiguredAutomaticTranslator>
+            ConfiguredAutomaticTranslators => [];
+
+        public System.Threading.Tasks.Task<string> DoAutomaticTranslatationAsync(string serviceId, string text,
+            string? langFrom, string langTo, System.Threading.CancellationToken cancellationToken = default)
+            => throw new System.NotSupportedException();
     }
 }
