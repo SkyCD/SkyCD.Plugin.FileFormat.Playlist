@@ -46,9 +46,9 @@ The plugin adds no settings page and no window of its own.
 
 Opening a playlist:
 
-- **Tracks**: every line that names a file becomes one entry, named after the file part of that
-  line, for example `around_the_world.mp3`. Entries arrive in a flat list, because a playlist has no
-  folders.
+- **Tracks**: each entry in the playlist becomes one file entry, named after the file part of its
+  location, for example `around_the_world.mp3`. Entries arrive in a flat list, because a playlist
+  has no folders.
 - **Internet radio**: an entry can be a web address instead of a file, for example
   `https://radio.example.com/live.mp3`. Those open too.
 - **Titles and playing time**: on Properties (`Alt+Enter`), every entry carries `Path`, the text
