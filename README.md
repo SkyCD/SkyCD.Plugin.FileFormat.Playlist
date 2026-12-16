@@ -108,4 +108,4 @@ Not supported:
 
   The tests use sample playlist files kept in the repository and write their own output files.
 
-Licensed under [MIT](LICENSE). The plugin bundles no third-party code, artwork or native library.
+The plugin bundles no third-party code, artwork or native library.
