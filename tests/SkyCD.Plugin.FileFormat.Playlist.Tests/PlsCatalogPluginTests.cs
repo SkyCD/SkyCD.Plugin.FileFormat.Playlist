@@ -1,3 +1,4 @@
+using SkyCD.Testing;
 using System;
 using System.IO;
 using System.Linq;
@@ -26,7 +27,7 @@ public sealed class PlsCatalogPluginTests
         try
         {
             var target = Path.Combine(workspace.FullName, "output.pls");
-            var bytes = await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+            var bytes = await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
             Assert.Equal(new FileInfo(target).Length, bytes);
             var written = await File.ReadAllTextAsync(target);
             var expected = string.Join(Environment.NewLine,

@@ -1,3 +1,5 @@
+using SkyCD.SDK.Extensions;
+using SkyCD.SDK.Services;
 using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Parsing;
@@ -31,8 +33,9 @@ public sealed class XspfCatalogPlugin : IFileReader, IFileWriter
             CanWrite: true);
 
     public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
-        IAsyncEnumerable<CatalogRecord> records, CancellationToken cancellationToken = default)
+        ICatalogReadRepository catalog, CancellationToken cancellationToken = default)
     {
+        var records = catalog.ReadDocumentsAsync(cancellationToken);
         var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
                 record.Name, record.Kind.ToString(), record.Size, record.Status,
                 record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
@@ -76,9 +79,10 @@ public sealed class XspfCatalogPlugin : IFileReader, IFileWriter
 
     }
 
-    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+    public async Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
         IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default)
     {
+        var records = catalog.QueryDocuments().Where(record => record.Kind == CatalogRecordKind.File).ToAsyncEnumerable();
         cancellationToken.ThrowIfCancellationRequested();
         var tracks = new XElement(XspfNamespace + "trackList");
         await foreach (var record in records.WithCancellation(cancellationToken))
