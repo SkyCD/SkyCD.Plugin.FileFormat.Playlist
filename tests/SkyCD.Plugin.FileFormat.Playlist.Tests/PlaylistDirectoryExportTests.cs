@@ -1,3 +1,4 @@
+using SkyCD.Testing;
 using System;
 using System.IO;
 using System.Linq;
@@ -38,10 +39,10 @@ public sealed class PlaylistDirectoryExportTests
         try
         {
             var target = Path.Combine(workspace.FullName, "output." + format);
-            var losses = await plugin.AssessDataLossAsync(target, records.ToAsyncEnumerable());
+            var losses = await plugin.AssessDataLossAsync(target, new InMemoryCatalogRepository(records));
             var omitted = Assert.Single(losses, loss => loss.Name == "omittedNonFileEntries");
             Assert.Equal(3, omitted.AffectedCount);
-            await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+            await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
             var written = await reader.ReadAsync(target).Records.ToArrayAsync();
             Assert.Equal(new[] { "Music/song.mp3", "https://example.com/live" }, written.Select(record => record.Path));
         }

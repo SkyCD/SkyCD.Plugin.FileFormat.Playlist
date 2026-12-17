@@ -1,3 +1,4 @@
+using SkyCD.Testing;
 using System;
 using System.IO;
 using System.Linq;
@@ -28,7 +29,7 @@ public sealed class M3uCatalogPluginTests
         try
         {
             var target = Path.Combine(workspace.FullName, "output.m3u8");
-            var bytes = await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+            var bytes = await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
             Assert.Equal(new FileInfo(target).Length, bytes);
             var written = await File.ReadAllTextAsync(target);
             var expected = string.Join(Environment.NewLine,
