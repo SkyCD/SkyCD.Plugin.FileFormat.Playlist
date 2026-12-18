@@ -41,7 +41,7 @@ internal static class PlaylistRecord
         {
             Path = path,
             Size = size,
-            Properties = properties
+            Properties = new SkyCD.SDK.Properties.PropertiesCollection(properties)
         };
     }
 
