@@ -1,4 +1,5 @@
 using System;
+using SkyCD.SDK.Models;
 using System.Collections.Generic;
 using System.Globalization;
 using SkyCD.SDK.Capabilities.Catalog;
@@ -13,7 +14,7 @@ internal static class PlaylistRecord
     private const string TitleProperty = "Title";
     private const string ArtistProperty = "Artist";
 
-    internal static CatalogRecord Create(int index, string path, string? title, long size = 0,
+    internal static CatalogItem Create(int index, string path, string? title, long size = 0,
         string? artist = null, int? duration = null, string? durationKey = null)
     {
         var properties = new Dictionary<string, object?>
@@ -36,8 +37,8 @@ internal static class PlaylistRecord
             : path.TrimEnd('/', '\\');
         var lastSeparator = Math.Max(namePath.LastIndexOf('/'), namePath.LastIndexOf('\\'));
         var name = namePath.Length == 0 ? path : namePath[(lastSeparator + 1)..];
-        return new CatalogRecord(FormattableString.Invariant($"playlist-{index}"),
-            name, CatalogRecordKind.File)
+        return new CatalogItem(FormattableString.Invariant($"playlist-{index}"),
+            name, CatalogItemKind.File)
         {
             Path = path,
             Size = size,
@@ -45,7 +46,7 @@ internal static class PlaylistRecord
         };
     }
 
-    internal static string PathOf(CatalogRecord record)
+    internal static string PathOf(CatalogItem record)
     {
         var savedPath = ReadText(record, PathProperty);
         if (!string.IsNullOrWhiteSpace(savedPath))
@@ -56,16 +57,16 @@ internal static class PlaylistRecord
         return string.IsNullOrWhiteSpace(record.Path) ? record.Name : record.Path;
     }
 
-    internal static string? TitleOf(CatalogRecord record) =>
+    internal static string? TitleOf(CatalogItem record) =>
         record.Properties.TryGetValue(TitleProperty, out var title) ? title?.ToString() : record.Name;
 
-    internal static string? ArtistOf(CatalogRecord record) => ReadText(record, ArtistProperty);
+    internal static string? ArtistOf(CatalogItem record) => ReadText(record, ArtistProperty);
 
-    internal static int? ReadInt(CatalogRecord record, string key) =>
+    internal static int? ReadInt(CatalogItem record, string key) =>
         int.TryParse(ReadText(record, key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
             ? value
             : null;
 
-    private static string? ReadText(CatalogRecord record, string key) =>
+    private static string? ReadText(CatalogItem record, string key) =>
         record.Properties.TryGetValue(key, out var value) ? value?.ToString() : null;
 }

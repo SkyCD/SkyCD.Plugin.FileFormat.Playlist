@@ -17,7 +17,9 @@ public sealed class PlsCatalogPluginTests
         var fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Pls", "catalog-playlist.pls");
 
         var plugin = new PlsCatalogPlugin();
-        var records = await plugin.ReadAsync(fixturePath).Records.ToArrayAsync();
+        using var recordsCatalog = new InMemoryCatalogRepository();
+        await plugin.ReadAsync(fixturePath, recordsCatalog);
+        var records = await recordsCatalog.Items.GetAll().ToArrayAsync();
         Assert.Equal(3, records.Length);
         var first = Assert.Single(records, entry => entry.Path == @"Music\Archive\Track A.mp3");
         Assert.Equal("Track A", first.Properties["Title"]);
@@ -48,7 +50,9 @@ public sealed class PlsCatalogPluginTests
             ]);
             Assert.Equal(expected, written);
 
-            var roundTrip = await plugin.ReadAsync(target).Records.ToArrayAsync();
+            using var roundTripCatalog = new InMemoryCatalogRepository();
+            await plugin.ReadAsync(target, roundTripCatalog);
+            var roundTrip = await roundTripCatalog.Items.GetAll().ToArrayAsync();
             Assert.Equal(records.Select(entry => (entry.Id, entry.Path, entry.Size)),
                 roundTrip.Select(entry => (entry.Id, entry.Path, entry.Size)));
         }
@@ -74,7 +78,9 @@ public sealed class PlsCatalogPluginTests
                 Length1=24
                 """);
 
-            var records = await new PlsCatalogPlugin().ReadAsync(source).Records.ToArrayAsync();
+            using var recordsCatalog = new InMemoryCatalogRepository();
+            await new PlsCatalogPlugin().ReadAsync(source, recordsCatalog);
+            var records = await recordsCatalog.Items.GetAll().ToArrayAsync();
 
             Assert.Equal(["alpha.mp3", "zeta.mp3"], records.Select(record => record.Path));
             Assert.Equal([24L, 0L], records.Select(record => record.Size));

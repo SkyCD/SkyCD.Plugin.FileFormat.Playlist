@@ -1,4 +1,5 @@
 using SkyCD.SDK.Extensions;
+using SkyCD.SDK.Models;
 using SkyCD.SDK.Services;
 using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 using SkyCD.Plugin.FileFormat.Playlist.Export;
@@ -30,16 +31,16 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
             CanWrite: true);
 
     public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
-        ICatalogReadRepository catalog, CancellationToken cancellationToken = default)
+        ICatalog catalog, CancellationToken cancellationToken = default)
     {
-        var records = catalog.ReadDocumentsAsync(cancellationToken);
+        var records = catalog.Items.GetAll(cancellationToken);
         var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
                 record.Name, record.Kind.ToString(), record.Size, record.Status,
                 record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
             .ToArrayAsync(cancellationToken);
         var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
         var loss = FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.Size).ToList();
-        var omitted = entries.Where(entry => !string.Equals(entry.Kind, nameof(CatalogRecordKind.File), StringComparison.OrdinalIgnoreCase)).ToArray();
+        var omitted = entries.Where(entry => !string.Equals(entry.Kind, nameof(CatalogItemKind.File), StringComparison.OrdinalIgnoreCase)).ToArray();
         if (omitted.Length > 0)
         {
             loss.Add(new FileFormatDataLossItem(FileFormatDataLossCategories.Entries, "omittedNonFileEntries", omitted.Length, omitted[0].Name));
@@ -48,10 +49,12 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
         return loss;
     }
 
-    public FileReadResult ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
-        => new(ReadRecordsAsync(sourcePath, cancellationToken), ReadOnlyDictionary<string, object?>.Empty);
+    public async Task ReadAsync(string sourcePath, ICatalog catalog, CancellationToken cancellationToken = default)
+    {
+        await catalog.Items.ReplaceAsync(ReadRecordsAsync(sourcePath, cancellationToken), cancellationToken);
+    }
 
-    private async IAsyncEnumerable<CatalogRecord> ReadRecordsAsync(string sourcePath,
+    private async IAsyncEnumerable<CatalogItem> ReadRecordsAsync(string sourcePath,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -89,10 +92,10 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
 
     }
 
-    public async Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
-        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default)
+    public async Task<long> WriteAsync(string destinationPath, ICatalog catalog,
+        CancellationToken cancellationToken = default)
     {
-        var records = catalog.QueryDocuments().Where(record => record.Kind == CatalogRecordKind.File).ToAsyncEnumerable();
+        var records = catalog.Items.Where(record => record.Kind == CatalogItemKind.File).ToAsyncEnumerable();
         cancellationToken.ThrowIfCancellationRequested();
         await using var target = PlaylistTextWriter.Open(destinationPath);
         await using var writer = PlaylistTextWriter.Create(target);
@@ -102,7 +105,7 @@ public sealed class PlsCatalogPlugin : IFileReader, IFileWriter
         await foreach (var record in records.WithCancellation(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (record.Kind != CatalogRecordKind.File)
+            if (record.Kind != CatalogItemKind.File)
             {
                 continue;
             }

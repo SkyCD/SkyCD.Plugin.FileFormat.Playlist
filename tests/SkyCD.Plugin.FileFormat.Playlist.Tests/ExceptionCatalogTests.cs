@@ -1,3 +1,4 @@
+using SkyCD.Testing;
 using SkyCD.SDK.Services;
 using System;
 using System.Linq;
@@ -49,7 +50,7 @@ public sealed class ExceptionCatalogTests
             await File.WriteAllTextAsync(path, input);
             IFileReader importer = isPls ? new PlsCatalogPlugin() : new XspfCatalogPlugin();
             var expected = isPls ? typeof(PlsHeaderException) : typeof(XspfRootException);
-            await Assert.ThrowsAsync(expected, async () => await importer.ReadAsync(path).Records.ToArrayAsync());
+            await Assert.ThrowsAsync(expected, async () => await importer.ReadAsync(path, new InMemoryCatalogRepository()));
         }
         finally
         {
