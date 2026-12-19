@@ -17,7 +17,9 @@ public sealed class XspfCatalogPluginTests
         var fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Xspf", "catalog-playlist.xspf");
 
         var plugin = new XspfCatalogPlugin();
-        var records = await plugin.ReadAsync(fixturePath).Records.ToArrayAsync();
+        using var recordsCatalog = new InMemoryCatalogRepository();
+        await plugin.ReadAsync(fixturePath, recordsCatalog);
+        var records = await recordsCatalog.Items.GetAll().ToArrayAsync();
         Assert.Equal(3, records.Length);
         Assert.Contains(records, entry => entry.Path == @"C:\Music\Archive\Track A.mp3");
         Assert.Contains(records, entry => entry.Path == "../shared/song3.ogg");
@@ -57,7 +59,9 @@ public sealed class XspfCatalogPluginTests
             ]);
             Assert.Equal(expected, written);
 
-            var roundTrip = await plugin.ReadAsync(target).Records.ToArrayAsync();
+            using var roundTripCatalog = new InMemoryCatalogRepository();
+            await plugin.ReadAsync(target, roundTripCatalog);
+            var roundTrip = await roundTripCatalog.Items.GetAll().ToArrayAsync();
             Assert.Equal(records.Select(entry => (entry.Id, entry.Path, entry.Size)),
                 roundTrip.Select(entry => (entry.Id, entry.Path, entry.Size)));
         }

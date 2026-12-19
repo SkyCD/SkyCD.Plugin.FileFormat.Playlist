@@ -1,4 +1,5 @@
 using SkyCD.Testing;
+using SkyCD.SDK.Models;
 using System;
 using System.IO;
 using System.Linq;
@@ -27,13 +28,13 @@ public sealed class PlaylistDirectoryExportTests
             _ => new XspfCatalogPlugin()
         };
         var reader = (IFileReader)plugin;
-        CatalogRecord[] records =
+        CatalogItem[] records =
         [
-            new("library", "Library", CatalogRecordKind.Folder),
-            new("media", "Disc", CatalogRecordKind.Media) { ParentId = "library" },
-            new("folder", "Music", CatalogRecordKind.Folder) { ParentId = "media" },
-            new("file", "song.mp3", CatalogRecordKind.File) { ParentId = "folder", Path = "Music/song.mp3" },
-            new("stream", "radio", CatalogRecordKind.File) { ParentId = "library", Path = "https://example.com/live" }
+            new("library", "Library", CatalogItemKind.Folder),
+            new("media", "Disc", CatalogItemKind.Media) { ParentId = "library" },
+            new("folder", "Music", CatalogItemKind.Folder) { ParentId = "media" },
+            new("file", "song.mp3", CatalogItemKind.File) { ParentId = "folder", Path = "Music/song.mp3" },
+            new("stream", "radio", CatalogItemKind.File) { ParentId = "library", Path = "https://example.com/live" }
         ];
         var workspace = Directory.CreateTempSubdirectory("skycd-playlist-tests-");
         try
@@ -43,7 +44,9 @@ public sealed class PlaylistDirectoryExportTests
             var omitted = Assert.Single(losses, loss => loss.Name == "omittedNonFileEntries");
             Assert.Equal(3, omitted.AffectedCount);
             await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
-            var written = await reader.ReadAsync(target).Records.ToArrayAsync();
+            using var writtenCatalog = new InMemoryCatalogRepository();
+            await reader.ReadAsync(target, writtenCatalog);
+            var written = await writtenCatalog.Items.GetAll().ToArrayAsync();
             Assert.Equal(new[] { "Music/song.mp3", "https://example.com/live" }, written.Select(record => record.Path));
         }
         finally
