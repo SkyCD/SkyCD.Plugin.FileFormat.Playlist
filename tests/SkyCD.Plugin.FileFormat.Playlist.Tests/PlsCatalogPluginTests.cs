@@ -3,7 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using SkyCD.SDK.Capabilities.FileFormats;
+
 using SkyCD.Plugin.FileFormat.Playlist.Pls;
 using Xunit;
 
