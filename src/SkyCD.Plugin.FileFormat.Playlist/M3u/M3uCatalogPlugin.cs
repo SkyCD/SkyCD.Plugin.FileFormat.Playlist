@@ -1,10 +1,14 @@
-using SkyCD.SDK.Extensions;
-using SkyCD.SDK.Models;
-using SkyCD.SDK.Services;
+using SkyCD.SDK.Database.Catalog.Queries;
+using SkyCD.SDK.Database.Catalog;
+using SkyCD.SDK.Database.Catalog.Items;
+
 using SkyCD.Plugin.FileFormat.Playlist.Export;
 using SkyCD.Plugin.FileFormat.Playlist.Parsing;
-using SkyCD.SDK.Capabilities.Catalog;
-using SkyCD.SDK.Capabilities.FileFormats;
+
+using SkyCD.SDK.FileFormats;
+using SkyCD.SDK.FileFormats.DataLoss;
+using SkyCD.SDK.FileFormats.Reading;
+using SkyCD.SDK.FileFormats.Writing;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -18,7 +22,7 @@ using System;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.M3u;
 
-public sealed class M3uCatalogPlugin : IFileReader, IFileWriter
+public sealed class M3uCatalogPlugin : IFileReaderCapability, IFileWriterCapability
 {
     public FileFormatDescriptor SupportedFormat =>
         new(
@@ -29,20 +33,20 @@ public sealed class M3uCatalogPlugin : IFileReader, IFileWriter
             CanRead: true,
             CanWrite: true);
 
-    public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
+    public async Task<FileFormatDataLossCollection> AssessDataLossAsync(string fileName,
         ICatalog catalog, CancellationToken cancellationToken = default)
     {
-        var records = catalog.Items.GetAll(cancellationToken);
-        var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
-                record.Name, record.Kind.ToString(), record.Size, record.Status,
-                record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
-            .ToArrayAsync(cancellationToken);
-        var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
-        var loss = FileFormatDataLossAssessmentBuilder.AssessEntries(request, FileFormatEntryFieldSupport.None).ToList();
-        var omitted = entries.Where(entry => !string.Equals(entry.Kind, nameof(CatalogItemKind.File), StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (omitted.Length > 0)
+        var loss = new FileFormatDataLossCollection();
+        loss.Add(FileFormatDataLossCategories.CatalogMetadata, catalog.Properties.Count);
+        await foreach (var record in catalog.Items.GetAll(cancellationToken).WithCancellation(cancellationToken))
         {
-            loss.Add(new FileFormatDataLossItem(FileFormatDataLossCategories.Entries, "omittedNonFileEntries", omitted.Length, omitted[0].Name));
+            loss.Add(FileFormatDataLossCategories.EntryIds);
+            if (!string.IsNullOrEmpty(record.ParentId)) loss.Add(FileFormatDataLossCategories.EntryParentIds);
+            loss.Add(FileFormatDataLossCategories.EntryKinds);
+            if (record.Size > 0) loss.Add(FileFormatDataLossCategories.EntrySizes);
+            if (!string.IsNullOrWhiteSpace(record.Status)) loss.Add(FileFormatDataLossCategories.EntryStatuses);
+            if (record.Properties.Count > 0) loss.Add(FileFormatDataLossCategories.EntryProperties, record.Properties.Count);
+            if (record.Kind != CatalogItemKind.File) loss.Add(FileFormatDataLossCategories.Entries);
         }
 
         return loss;

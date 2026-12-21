@@ -1,8 +1,8 @@
 using System;
-using SkyCD.SDK.Models;
+using SkyCD.SDK.Database.Catalog.Items;
 using System.Collections.Generic;
 using System.Globalization;
-using SkyCD.SDK.Capabilities.Catalog;
+
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Parsing;
 
@@ -42,7 +42,7 @@ internal static class PlaylistRecord
         {
             Path = path,
             Size = size,
-            Properties = new SkyCD.SDK.Properties.PropertiesCollection(properties)
+            Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection(properties)
         };
     }
 

@@ -1,12 +1,11 @@
 using SkyCD.Testing;
-using SkyCD.SDK.Services;
+using SkyCD.SDK.Localization;
 using System;
 using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
 using System.Text.Json;
-using SkyCD.SDK.Localization;
-using SkyCD.SDK.Capabilities.FileFormats;
+using SkyCD.SDK.FileFormats.Reading;
 using SkyCD.Plugin.FileFormat.Playlist.Exceptions;
 using SkyCD.Plugin.FileFormat.Playlist.Pls;
 using SkyCD.Plugin.FileFormat.Playlist.Xspf;
@@ -48,7 +47,7 @@ public sealed class ExceptionCatalogTests
         try
         {
             await File.WriteAllTextAsync(path, input);
-            IFileReader importer = isPls ? new PlsCatalogPlugin() : new XspfCatalogPlugin();
+            IFileReaderCapability importer = isPls ? new PlsCatalogPlugin() : new XspfCatalogPlugin();
             var expected = isPls ? typeof(PlsHeaderException) : typeof(XspfRootException);
             await Assert.ThrowsAsync(expected, async () => await importer.ReadAsync(path, new InMemoryCatalogRepository()));
         }
@@ -64,7 +63,7 @@ public sealed class ExceptionCatalogTests
 
         public void RegisterCatalog(EmbeddedTranslationCatalog catalog) => Catalog = catalog;
 
-        public System.Collections.Generic.IReadOnlyList<SkyCD.SDK.Capabilities.AutoTranslation.ConfiguredAutomaticTranslator>
+        public System.Collections.Generic.IReadOnlyList<SkyCD.SDK.Localization.AutomaticTranslation.ConfiguredAutomaticTranslator>
             ConfiguredAutomaticTranslators => [];
 
         public System.Threading.Tasks.Task<string> DoAutomaticTranslatationAsync(string serviceId, string text,

@@ -1,5 +1,6 @@
+using SkyCD.SDK.FileFormats.DataLoss;
 using SkyCD.Testing;
-using SkyCD.SDK.Models;
+using SkyCD.SDK.Database.Catalog.Items;
 using System;
 using System.IO;
 using System.Linq;
@@ -7,8 +8,9 @@ using System.Threading.Tasks;
 using SkyCD.Plugin.FileFormat.Playlist.M3u;
 using SkyCD.Plugin.FileFormat.Playlist.Pls;
 using SkyCD.Plugin.FileFormat.Playlist.Xspf;
-using SkyCD.SDK.Capabilities.Catalog;
-using SkyCD.SDK.Capabilities.FileFormats;
+
+using SkyCD.SDK.FileFormats.Reading;
+using SkyCD.SDK.FileFormats.Writing;
 using Xunit;
 
 namespace SkyCD.Plugin.FileFormat.Playlist.Tests;
@@ -23,11 +25,11 @@ public sealed class PlaylistDirectoryExportTests
     {
         var plugin = format switch
         {
-            "m3u" => (IFileWriter)new M3uCatalogPlugin(),
+            "m3u" => (IFileWriterCapability)new M3uCatalogPlugin(),
             "pls" => new PlsCatalogPlugin(),
             _ => new XspfCatalogPlugin()
         };
-        var reader = (IFileReader)plugin;
+        var reader = (IFileReaderCapability)plugin;
         CatalogItem[] records =
         [
             new("library", "Library", CatalogItemKind.Folder),
@@ -41,8 +43,7 @@ public sealed class PlaylistDirectoryExportTests
         {
             var target = Path.Combine(workspace.FullName, "output." + format);
             var losses = await plugin.AssessDataLossAsync(target, new InMemoryCatalogRepository(records));
-            var omitted = Assert.Single(losses, loss => loss.Name == "omittedNonFileEntries");
-            Assert.Equal(3, omitted.AffectedCount);
+            Assert.Equal(3, losses[FileFormatDataLossCategories.Entries]);
             await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
             using var writtenCatalog = new InMemoryCatalogRepository();
             await reader.ReadAsync(target, writtenCatalog);
